@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+# 安装初始化由 fnOS 负责，业务数据在首次启动时建立。
+exit 0

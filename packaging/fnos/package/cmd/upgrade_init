@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+# 等待已有进程退出后再替换可执行文件。
+exec "$(dirname "$0")/main" stop

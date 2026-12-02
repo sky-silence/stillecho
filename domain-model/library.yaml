@@ -1,0 +1,29 @@
+version: 1
+scope: SE-001
+deployment_identity:
+  local: local-dev
+  fnos:
+    source: X-Trim-Userid via the package's Unix Socket
+    scope: [TRIM_SYS_MACHINE_ID, fnos_uid]
+    persisted_as: owner_id
+    missing_or_invalid: reject
+entities:
+  record:
+    identity: id
+    owner: owner_id
+    idempotency: [owner_id, idempotency_key]
+    target: [width, height, engine_version, target_format_version]
+    timestamps: [created_at_ms, registered_at_ms]
+    resources: [cover, video, target]
+    visible_when: sqlite_commit_succeeds
+    scan_requires_registration: false
+  record_file:
+    identity: [record_id, role]
+    attributes: [relative_path, size_bytes, sha256, content_type]
+invariants:
+  - 记录与三份素材引用同一事务提交。
+  - 同成员同幂等键与指纹复用原记录，异指纹冲突。
+  - 未发布暂存可回收，不确定提交和无引用的正式目录保留。
+  - 已保存记录可以在打印登记前试扫。
+  - 列表、详情和文件按当前应用成员授权。
+  - 飞牛接入以设备实例和飞牛 UID 解析成员，账号显示名和管理员标记不改变记录权限。

@@ -1,0 +1,141 @@
+#!/bin/bash
+set -eu
+umask 077
+
+readonly START_TIMEOUT=15
+readonly STOP_TIMEOUT=30
+readonly LOCK_TIMEOUT=35
+
+fail() {
+    printf '%s\n' "$1" >&2
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE"
+    fi
+    exit 1
+}
+
+prepare_paths() {
+    [ -n "${TRIM_APPDEST:-}" ] || fail '缺少应用安装目录 TRIM_APPDEST。'
+    [ -n "${TRIM_PKGVAR:-}" ] || fail '缺少应用数据目录 TRIM_PKGVAR。'
+    APP_DIR=$(cd "$TRIM_APPDEST" && pwd -P) || fail '应用安装目录不可访问。'
+    mkdir -p "$TRIM_PKGVAR"
+    DATA_ROOT=$(cd "$TRIM_PKGVAR" && pwd -P)
+    BINARY="$APP_DIR/bin/stillecho"
+    SOCKET_PATH="$APP_DIR/app.sock"
+    PID_FILE="$DATA_ROOT/app.pid"
+    LOG_FILE="$DATA_ROOT/app.log"
+}
+
+read_start_time() {
+    local process_stat
+    local -a process_fields
+    [ -r "/proc/$1/stat" ] || return 1
+    IFS= read -r process_stat < "/proc/$1/stat" || return 1
+    # comm 字段可以包含空格，先去掉 PID 与最后一个右括号之前的部分。
+    process_stat=${process_stat##*) }
+    read -r -a process_fields <<< "$process_stat"
+    [ "${#process_fields[@]}" -ge 20 ] || return 1
+    printf '%s\n' "${process_fields[19]}"
+}
+
+load_process() {
+    local extra
+    [ -r "$PID_FILE" ] || return 1
+    read -r process_pid process_start extra < "$PID_FILE" || return 1
+    [[ "$process_pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ "$process_start" =~ ^[0-9]+$ ]] || return 1
+    [ "$process_pid" -gt 1 ] && [ -z "$extra" ] || return 1
+}
+
+matches_identity() {
+    local actual_start
+    kill -0 "$process_pid" 2>/dev/null || return 1
+    actual_start=$(read_start_time "$process_pid") || return 1
+    [ "$actual_start" = "$process_start" ]
+}
+
+matches_process() {
+    local actual_binary
+    matches_identity || return 1
+    actual_binary=$(readlink "/proc/$process_pid/exe") || return 1
+    [ "$actual_binary" = "$BINARY" ] || [ "$actual_binary" = "$BINARY (deleted)" ]
+}
+
+status_app() {
+    load_process && matches_process
+}
+
+stop_app() {
+    status_app || return 0
+    kill -TERM "$process_pid" || return 1
+    local elapsed=0
+    while matches_process && [ "$elapsed" -lt "$STOP_TIMEOUT" ]; do
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    if matches_process; then
+        fail '应用仍在完成请求，请稍后重试停止并检查 app.log。'
+    fi
+    : > "$PID_FILE"
+}
+
+wait_for_ready() {
+    local elapsed=0
+    while [ "$elapsed" -lt "$START_TIMEOUT" ]; do
+        matches_identity || fail '应用启动后提前退出，请检查 app.log。'
+        if matches_process && [ -S "$SOCKET_PATH" ] && tail -c "+$log_offset" "$LOG_FILE" |
+            grep -Fq "listening unix://$SOCKET_PATH"; then
+            return 0
+        fi
+        sleep 1
+        elapsed=$((elapsed + 1))
+    done
+    stop_app
+    fail '应用启动等待超时，请检查 app.log。'
+}
+
+read_external_origin() {
+    local config_file="$APP_DIR/external-origin"
+    [ -f "$config_file" ] && [ -r "$config_file" ] || fail '缺少可读的 external-origin 配置。'
+    # 将配置作为单个字符串参数传递，交由 Go 校验 HTTPS 来源。
+    EXTERNAL_ORIGIN=$(cat "$config_file") || fail '无法读取 external-origin 配置。'
+    [ -n "$EXTERNAL_ORIGIN" ] || fail 'external-origin 配置不能为空。'
+}
+
+start_app() {
+    if status_app; then
+        [ -S "$SOCKET_PATH" ] || fail '应用仍在停止，请稍后重试启动。'
+        return 0
+    fi
+    [ -n "${TRIM_SYS_MACHINE_ID:-}" ] || fail '缺少设备实例 TRIM_SYS_MACHINE_ID。'
+    [ -x "$BINARY" ] || fail '应用可执行文件缺失或不可运行。'
+    [ -r "$APP_DIR/web/index.html" ] || fail '应用网页构建缺失。'
+    [ -w "$APP_DIR" ] || fail '应用运行用户无法在安装目录创建 app.sock。'
+    read_external_origin
+    mkdir -p "$DATA_ROOT/library"
+    chmod 700 "$DATA_ROOT/library"
+    touch "$LOG_FILE"
+    log_offset=$(($(wc -c < "$LOG_FILE") + 1))
+    # 子进程关闭生命周期锁，避免启动脚本退出后仍持有 flock。
+    nohup "$BINARY" -fnos-socket "$SOCKET_PATH" \
+        -fnos-origin "$EXTERNAL_ORIGIN" \
+        -data-dir "$DATA_ROOT/library" -web-dir "$APP_DIR/web" \
+        9>&- < /dev/null >> "$LOG_FILE" 2>&1 &
+    process_pid=$!
+    process_start=$(read_start_time "$process_pid") || fail '无法读取应用进程状态。'
+    printf '%s %s\n' "$process_pid" "$process_start" > "$PID_FILE.new"
+    mv "$PID_FILE.new" "$PID_FILE"
+    wait_for_ready
+}
+
+prepare_paths
+case "${1:-}" in
+    status) status_app && exit 0; exit 3 ;;
+    start|stop)
+        command -v flock > /dev/null || fail '系统缺少应用启停所需的 flock。'
+        exec 9> "$DATA_ROOT/lifecycle.lock"
+        flock -w "$LOCK_TIMEOUT" 9 || fail '应用启停操作正在进行，请稍后重试。'
+        if [ "$1" = start ]; then start_app; else stop_app; fi
+        ;;
+    *) fail '不支持的应用操作。' ;;
+esac

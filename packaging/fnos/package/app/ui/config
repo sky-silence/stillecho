@@ -1,0 +1,14 @@
+{
+  ".url": {
+    "stillecho-test.main": {
+      "title": "映忆 StillEcho 测试版",
+      "icon": "images/icon_{0}.png",
+      "type": "iframe",
+      "protocol": "",
+      "gatewayPrefix": "/app/stillecho-test",
+      "gatewaySocket": "app.sock",
+      "url": "/app/stillecho-test/",
+      "allUsers": true
+    }
+  }
+}

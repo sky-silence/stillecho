@@ -1,0 +1,14 @@
+appname=stillecho-test
+version=0.1.0-3
+display_name=映忆 StillEcho 测试版
+desc=本机 E1 构建，用于 fnOS 原生网关、账号隔离与 AR 照片设备验收。
+platform=x86
+source=thirdparty
+maintainer=StillEcho
+distributor=StillEcho
+os_min_version=1.2.1102
+desktop_uidir=ui
+desktop_applaunchname=stillecho-test.main
+ctl_stop=true
+checkport=false
+disable_authorization_path=true

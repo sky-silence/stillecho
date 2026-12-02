@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "映忆 StillEcho 测试版",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "应用使用独立测试资料库。现场验收请使用公开 JPG 和 MP4，通过 Safari 的可信 HTTPS 入口打开 /app/stillecho-test/。"
+      }
+    ]
+  }
+]
